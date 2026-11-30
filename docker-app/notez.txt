@@ -1,0 +1,192 @@
+To Dockerize an app, you need to follow these steps.
+
+1. First install the dependencies which are present in the requirements.txt file
+
+        pip install -r .\requirements.txt 
+
+2. To run this server by using uvicorn 
+
+        uvicorn filename:app --port portnumber 
+        python -m uvicorn app:app --host 127.0.0.1 --port 8001 --reload
+        uvicorn app:app --port 8000
+
+3. then create a Dockerfile, 
+
+        In this Dockerfile, the very first thing to mention is the base image 
+        from which we will start building our image.
+        For example, if the base image for this application might be "Python"
+
+        FROM python:3.12-slim 
+        The docker will pull the image python:3.12-slim and use it as a base 
+        image to package our application. 
+
+        Then inside your Docker Image, we will have 
+        app
+            - app.py 
+            - requirements.txt 
+        Base Image 
+            - python:3.12-slim 
+
+    4. We have to specify a working directory inside the container environment
+
+        Every container will have its own file system, we have to specify the 
+        specific directory in which docker will open our application.
+
+        WORKDIR /app 
+
+        We all know Docker runs in a Linux Environment, the docker does these 
+        things internally whenever we specify this WORKDIR command.
+            
+            - mkdir app 
+            - cd app 
+
+        Now Docker has created that working directory and it is inside of it 
+        the first thing docker now requires is the application files. 
+
+        So we have to copy all these files like app.py and requirements.txt 
+        into the Docker's file system.
+
+            COPY current_root_folder docker_folder_path
+            COPY . .
+
+    5. We have to install all the dependencies and run the app. 
+
+            RUN pip install -r requirements.txt 
+    
+        All the above commands run only once while we are building the image.
+        once the image is built, it is going to follow all these instructions if 
+        there is no change and it is going to run only the below command. 
+
+            CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+
+        With this my Docker file is now complete, it can now build an image. 
+
+    6. We start building the image by using this command. 
+
+            docker build -t hello-api .
+
+    7. to check your images 
+
+            docker image ls
+
+        If you see the disk usage here, it is consuming 225mb. It is because docker 
+        will package everything that your application needs to run, so it has 
+        downloaded python:3.12-slim and underlying OS could be apline or debian-slim 
+        which would be very minimal that is required to run your app. 
+
+        The docker borrows the host kernel whereas the virtual machine has its 
+        own kernel. 
+
+        And also the application files and the dependencies consume the space. 
+
+    8. to Starup our container, 
+
+            docker run --name container_name -p -port_present_in_container:map_port_in_mysystem image 
+            docker run --name hello_api_docker -p 8000:8000 hello-api
+
+    Now your application can be seen in the http://localhost:8000
+
+    9. To restart your application, 
+
+            docker start container_name 
+            docker start hello_api_docker 
+
+    10. To delete all the docker artifacts 
+
+            docker system prune -a 
+
+    11. Docker will execute all these commands line by line from the given Dockerfile. 
+        Docker is not packaging our application at a time, It is building the image layer 
+        by layer and each instruction provided in Dockerfile contribute to each layer. 
+        
+        At the end it also adds the new layer that is for anything that changes in the runtime. 
+        and our docker command has five layers,four from the commands and the fifth one is the 
+        run time layer. 
+
+        Docker does this layering because of a feature called "Layer Caching"
+
+    12. To improve layer caching, we are doing this like firstly we are copying requirements.txt,
+        then we are using the run command and then the copy command 
+
+                FROM python:3.12-slim 
+
+                WORKDIR /app
+
+                COPY requirements.txt .
+
+                RUN pip install -r requirements.txt
+
+                COPY . . 
+
+                CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+
+
+    13. To remove the container, use this command
+
+        docker rm -f container_name
+
+
+    14. DOCKER VOLUMES:
+        
+        If we delete the container, all the data will be deleted. In a typical developer workflow, containers are very 
+        disposable. Let's say you encountered a bug, you will fix that bug in the code. You will rebuild an image then 
+        you will rebuild an image and restart the container or there is some runtime issue that occured and the container 
+        stopped. 
+        In that case the orchestration platform that you are using, it could be kubernetes or something else, it will
+        restart the container on its own automatically. Then again your data will be gone. 
+        This is the problem and this is exactly the volumes solve. 
+
+        A volume will sit outside of the DockerFile system and it will help persist all the data that is required. 
+                For example any 
+                        media files the user uploads, 
+                        any of the database records that you save or any kind of log files, 
+                        application logs that you want to store for observability. 
+
+        To implement volumes, we dont need to 
+        make any changes in the docker file itself but need to make some changes in the 
+        command which we are using.
+
+                counter-data = a Docker-managed named volume.
+                /data = a directory inside your Docker container.
+
+                docker run --name container-name -p host:dockerport -v VOLUME_NAME:CONTAINER_DIRECTORY image
+                docker run --name hello-api-docker -p 8000:8000 -v counter-data:/data hello-api
+
+        the data count(localhost:8000/health) will be persisted using volume.
+
+
+   15.  Multi Stage builds means split into two builds.
+        we are going to build this Dockerfile into two stages. 
+
+            a. Build Stage:
+                Where all the heavy lifting will happen. We will download the Dev Dependencies 
+                and run the tests 
+                        pip install requirements.txt 
+                        pip install requirements-dev.txt 
+                        pytest test_main.py 
+
+            b. Runtime stage 
+                In this stage, we are only going to pickup the whatever we need to run the 
+                application successfully.
+                        COPY --from = builder 
+                        COPY main.py .
+                        CMD uvicorn main:app 
+                
+        Without the multi-stage build, we are creating a build with this command
+                docker build -t api-single .
+                docker images --> to know the size
+
+                IMAGE                   ID             DISK USAGE   CONTENT SIZE   EXTRA
+                api-single:latest       160bf17b8edf        201MB         48.6MB        
+
+        Using multistage build, we will see how much we are going to reduce this size.
+
+            To Implement this, we have to name our build stages
+                        FROM python:3.12-slim AS builder
+
+                Install all the runtime dependencies in a specific folder. 
+                        RUN pip install --prefix=/install --no-cache-dir -r requirements.txt
+
+                
+
+    
