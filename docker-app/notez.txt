@@ -155,19 +155,29 @@ To Dockerize an app, you need to follow these steps.
         the data count(localhost:8000/health) will be persisted using volume.
 
 
-   15.  Multi Stage builds means split into two builds.
+   15.  A multistage Docker build uses multiple Docker images (stages) to build and test an application, 
+        but copies only the necessary files into the final image. Multi Stage builds means split into two builds.
+        Single-stage Docker image
+                Python 3.12 - One image
+
+                        Application code (main.py)
+                        Production dependencies (FastAPI, Uvicorn)
+                        Development dependencies (Pytest)
+
+        The final image contains development tools that aren't required to run the application.
+
+        With multistage builds, we separate the build/test environment from the production environment.
         we are going to build this Dockerfile into two stages. 
 
             a. Build Stage:
-                Where all the heavy lifting will happen. We will download the Dev Dependencies 
+                Where all the heavy lifting will happen. installs dependencies, prepares the application and runs tests.
                 and run the tests 
                         pip install requirements.txt 
                         pip install requirements-dev.txt 
                         pytest test_main.py 
 
             b. Runtime stage 
-                In this stage, we are only going to pickup the whatever we need to run the 
-                application successfully.
+                In this stage, creates the final image containing only what is needed to run the application.
                         COPY --from = builder 
                         COPY main.py .
                         CMD uvicorn main:app 
@@ -177,7 +187,7 @@ To Dockerize an app, you need to follow these steps.
                 docker images --> to know the size
 
                 IMAGE                   ID             DISK USAGE   CONTENT SIZE   EXTRA
-                api-single:latest       160bf17b8edf        201MB         48.6MB        
+                api-single:latest       160bf17b8edf        224MB         48.6MB        
 
         Using multistage build, we will see how much we are going to reduce this size.
 
@@ -187,6 +197,81 @@ To Dockerize an app, you need to follow these steps.
                 Install all the runtime dependencies in a specific folder. 
                         RUN pip install --prefix=/install --no-cache-dir -r requirements.txt
 
+           Copy the production dependencies installed in /install in the builder stage into /usr/local in the runtime stage.
+
+           Why/usr/local?
+           Python images commonly use /usr/local for Python and its installed packages. 
+           Installing the copied packages there makes them available to the runtime Python environment. 
+           Copies only main.py from your local build context into /app in the runtime stage.
+
+           COPY main.py .
+           Copies only main.py from your local build context into /app in the runtime stage.
+           Notice that you are not copying test_main.py or the other development files.
+
+           One subtle but important point: Docker does not copy the entire builder stage into runtime. 
+           It copies only what you explicitly request using COPY --from=builder.
+
+           Then give the command to build and run this Dockerfile 
+
+                docker build -t multistage-build . 
+                
+                Docker performs these operations after executing this command:
+                        1. Copies requirements.txt into the builder stage.
+                        2. Runs pip install.
+                        3. Pip downloads the required packages from the configured Python package index (usually PyPI).
+                        4. Installs them into /install.
+                        5. Continues building the image.
+                
+                What exactly do we send to the runtime stage?
+                In production, we generally send only three categories of things:
+                        1. Production dependencies – packages needed to execute the application.
+                        2. Application code – Python files and other required application assets.
+                        3. Runtime configuration – environment variables, ports and startup commands.
+
+                Builder stage -> Development and testing environment
+                        - Python 3.12
+                        - FastAPI
+                        - Uvicorn
+                        - Pydantic
+                        - Pytest
+                        - HTTPX
+                        - main.py
+                        - test_main.py
+
+
+                 ---> Copy required production files
+
+                Runtime stage
+                        - Python 3.12
+                        - FastAPI
+                        - Uvicorn
+                        - Pydantic
+                        - main.py
+                        - Startup command
+
+                Pytest, HTTPX (if used only for testing), and test files are excluded.
+
+           You install development dependencies using:
+                RUN pip install --no-cache-dir -r requirements-dev.txt
+
+
+           If requirements-dev.txt contains packages that are also needed in production 
+           but are not listed in requirements.txt, those packages won't be available in the runtime stage.
+
+           Also, if requirements-dev.txt contains a different version of a production package, 
+           the builder environment may use that version for testing while runtime uses the version from requirements.txt.
+
+           A good practice is to put all production dependencies in requirements.txt 
+           and only testing/development tools in requirements-dev.txt.
+
+           RUN PYTHONPATH=/install/lib/python3.12/site-packages pytest test_main.py -v
+           if this works fine, then only the build is successful. 
+        
+           Now the disk space is reduced. 
+
+                IMAGE                   ID             DISK USAGE   CONTENT SIZE   EXTRA
+                api-multistage:latest   d4be8a7575ca        201MB         48.6MB        
+                api-single:latest       ad35fafba0d4        224MB         54.4MB        
                 
 
     
